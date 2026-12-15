@@ -1,0 +1,1629 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AquaMonitor IoT — Control Inteligente de Tinaco (ESP32)</title>
+
+  <!-- Fuente Inter desde Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS vía CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          boxShadow: {
+            'glow-blue': '0 0 25px -5px rgba(59, 130, 246, 0.35)',
+            'glow-red': '0 0 25px -5px rgba(239, 68, 68, 0.40)',
+            'glow-green': '0 0 25px -5px rgba(16, 185, 129, 0.35)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- MQTT.js y Chart.js vía CDN -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    /* Estilos personalizados para animaciones fluidas del tinaco y olas SVG */
+    @keyframes waveHorizontal {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+
+    @keyframes waveHorizontalReverse {
+      0% { transform: translateX(-50%); }
+      100% { transform: translateX(0); }
+    }
+
+    @keyframes waterStream {
+      0% { stroke-dashoffset: 24; }
+      100% { stroke-dashoffset: 0; }
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.7; }
+      70% { transform: scale(1.25); opacity: 0; }
+      100% { transform: scale(1.25); opacity: 0; }
+    }
+
+    .animate-wave-front {
+      animation: waveHorizontal 4.5s linear infinite;
+    }
+
+    .animate-wave-back {
+      animation: waveHorizontalReverse 6.5s linear infinite;
+    }
+
+    .animate-water-flow {
+      stroke-dasharray: 6 6;
+      animation: waterStream 0.6s linear infinite;
+    }
+
+    .water-level-transition {
+      transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Personalización limpia de sliders de rango */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 8px;
+      border-radius: 9999px;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 20px;
+      width: 20px;
+      border-radius: 9999px;
+      background: #3b82f6;
+      border: 3px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      margin-top: -6px;
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+      background: #2563eb;
+    }
+
+    /* Barra de desplazamiento discreta para la bitácora */
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background-color: rgba(148, 163, 184, 0.3);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100 font-sans antialiased transition-colors duration-300 selection:bg-blue-500 selection:text-white">
+
+  <!-- Contenedor de Notificaciones Toast (Sin uso de alert()) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- ===================================================================== -->
+  <!-- 1. ENCABEZADO SUPERIOR Y BARRA DE ESTADO                              -->
+  <!-- ===================================================================== -->
+  <header class="sticky top-0 z-40 backdrop-blur-md bg-white/85 dark:bg-slate-900/85 border-b border-slate-200 dark:border-slate-800 transition-colors">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+
+        <!-- Marca y Título -->
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-blue-500/25 shrink-0">
+              <!-- Icono SVG limpio de gota IoT -->
+              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
+                <path d="M8.5 14.5a3.5 3.5 0 0 0 5 0"></path>
+              </svg>
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+                  AquaMonitor IoT
+                </h1>
+                <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30">
+                  ESP32 + MQTT
+                </span>
+              </div>
+              <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                Telemetría y Control de Nivel de Tinaco (ESP32)
+              </p>
+            </div>
+          </div>
+
+          <!-- Botón Tema Móvil -->
+          <button
+            id="theme-toggle-mobile"
+            type="button"
+            aria-label="Cambiar tema"
+            class="md:hidden p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+          >
+            <svg class="w-5 h-5 hidden dark:block text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="5"></circle>
+              <line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line>
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+              <line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line>
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+            <svg class="w-5 h-5 block dark:hidden text-slate-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Controles de Estado, Simulador, Red y Tema -->
+        <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <!-- Indicador en Tiempo Real de Conexión MQTT -->
+          <div id="connection-badge" class="inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25">
+            <span id="connection-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
+            <span id="connection-text">Modo Simulador</span>
+          </div>
+
+          <!-- Botón Simulador ESP32 -->
+          <button
+            id="btn-simulator"
+            type="button"
+            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm shadow-indigo-600/25 transition active:scale-[0.98]"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+              <rect x="9" y="9" width="6" height="6"></rect>
+              <line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line>
+              <line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line>
+              <line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="14" x2="23" y2="14"></line>
+              <line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="14" x2="4" y2="14"></line>
+            </svg>
+            <span id="btn-simulator-label">Simulador ESP32: ON</span>
+          </button>
+
+          <!-- Botón Desplegar Configuración de Red MQTT -->
+          <button
+            id="btn-toggle-network"
+            type="button"
+            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition"
+          >
+            <svg class="w-4 h-4 text-blue-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            <span>Red MQTT</span>
+            <svg id="network-chevron" class="w-3.5 h-3.5 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <!-- Botón Toggle Modo Oscuro / Claro (Desktop) -->
+          <button
+            id="theme-toggle-desktop"
+            type="button"
+            title="Alternar Modo Oscuro / Claro"
+            class="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition"
+          >
+            <svg class="w-4 h-4 hidden dark:block text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="5"></circle>
+              <line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line>
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+              <line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line>
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+            <svg class="w-4 h-4 block dark:hidden text-slate-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+            <span class="dark:inline hidden">Claro</span>
+            <span class="dark:hidden inline">Oscuro</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- =================================================================== -->
+      <!-- PANEL DESPLEGABLE DE CONFIGURACIÓN DE RED MQTT                      -->
+      <!-- =================================================================== -->
+      <div id="network-panel" class="hidden mt-4 pt-4 border-t border-slate-200 dark:border-slate-800">
+        <div class="bg-slate-50 dark:bg-slate-950/70 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-blue-500"></span>
+                Configuración de Red MQTT (WebSockets)
+              </h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">
+                Conecta tu tablero al broker público o privado sin necesidad de servidor intermedio.
+              </p>
+            </div>
+            <div class="text-[11px] font-mono text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800">
+              Tópicos: <span id="preview-topics" class="text-blue-600 dark:text-blue-400 font-semibold">sharis/tinaco/{nivel,distancia,estado,bomba}</span>
+            </div>
+          </div>
+
+          <form id="mqtt-config-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+            <!-- Broker WebSocket -->
+            <div>
+              <label for="input-broker" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Broker WebSocket
+              </label>
+              <input
+                id="input-broker"
+                type="text"
+                value="broker.emqx.io"
+                placeholder="broker.emqx.io"
+                required
+                class="w-full px-3 py-2 text-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <!-- Puerto y Protocolo -->
+            <div>
+              <label for="input-port" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Puerto (WSS / WS)
+              </label>
+              <select
+                id="input-port"
+                class="w-full px-3 py-2 text-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+              >
+                <option value="8084" selected>8084 (wss:// Seguro)</option>
+                <option value="8083">8083 (ws:// Estándar)</option>
+              </select>
+            </div>
+
+            <!-- Tópico Raíz -->
+            <div>
+              <label for="input-topic" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Tópico Raíz
+              </label>
+              <input
+                id="input-topic"
+                type="text"
+                value="sharis/tinaco"
+                placeholder="sharis/tinaco"
+                required
+                class="w-full px-3 py-2 text-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <!-- Capacidad del Tinaco (Litros) -->
+            <div>
+              <label for="input-capacity" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Capacidad Tinaco (L)
+              </label>
+              <input
+                id="input-capacity"
+                type="number"
+                min="100"
+                max="50000"
+                step="50"
+                value="1100"
+                required
+                class="w-full px-3 py-2 text-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <!-- Botón Conectar / Reconectar -->
+            <div>
+              <button
+                type="submit"
+                id="btn-connect-mqtt"
+                class="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-600/20 transition active:scale-[0.98]"
+              >
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+                  <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
+                  <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+                  <line x1="12" y1="20" x2="12.01" y2="20"></line>
+                </svg>
+                <span>Conectar / Reconectar</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- CONTENIDO PRINCIPAL DEL DASHBOARD                                     -->
+  <!-- ===================================================================== -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- FILA SUPERIOR: MONITOR VISUAL DEL TINACO + PANEL CONTROL DE BOMBA -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- ================================================================= -->
+      <!-- 3. MONITOR VISUAL ANIMADO DEL TINACO (TARJETA PRINCIPAL - 7 COLS) -->
+      <!-- ================================================================= -->
+      <div id="tank-hero-card" class="lg:col-span-7 bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-sm transition-all duration-300">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-5">
+          <div>
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              Monitor Visual del Tinaco
+            </h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              Medición ultrasónica HC-SR04 en tiempo real
+            </p>
+          </div>
+          <!-- Insignia dinámica de estado del nivel -->
+          <span id="level-status-pill" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/25">
+            <span id="level-status-dot" class="w-2 h-2 rounded-full bg-blue-500"></span>
+            <span id="level-status-label">Nivel Normal</span>
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-6 items-center">
+          <!-- GRÁFICO SVG DETALLADO DEL TINACO CILÍNDRICO CON OLAS ANIMADAS -->
+          <div class="sm:col-span-6 flex flex-col items-center justify-center">
+            <div class="relative w-full max-w-[260px] mx-auto select-none">
+              <svg viewBox="0 0 260 330" class="w-full h-auto drop-shadow-xl overflow-visible" aria-label="Gráfico animado de nivel de tinaco">
+                <defs>
+                  <!-- Gradientes dinámicos del agua (Azul por defecto, cambia a Rojo o Verde por JS) -->
+                  <linearGradient id="waterGradBack" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop id="water-stop-back-1" offset="0%" stop-color="#60a5fa" stop-opacity="0.65" />
+                    <stop id="water-stop-back-2" offset="100%" stop-color="#1d4ed8" stop-opacity="0.85" />
+                  </linearGradient>
+                  <linearGradient id="waterGradFront" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop id="water-stop-front-1" offset="0%" stop-color="#3b82f6" stop-opacity="0.90" />
+                    <stop id="water-stop-front-2" offset="100%" stop-color="#1e40af" stop-opacity="0.98" />
+                  </linearGradient>
+
+                  <!-- Gradiente metálico/plástico sutil para el cuerpo del tinaco -->
+                  <linearGradient id="tankShellGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.22" />
+                    <stop offset="25%" stop-color="#f8fafc" stop-opacity="0.06" />
+                    <stop offset="75%" stop-color="#94a3b8" stop-opacity="0.08" />
+                    <stop offset="100%" stop-color="#475569" stop-opacity="0.28" />
+                  </linearGradient>
+
+                  <!-- ClipPath con la silueta interior exacta del tinaco -->
+                  <clipPath id="tankInteriorClip">
+                    <path d="M 65 68 L 195 68 L 210 95 L 210 285 Q 210 296 198 296 L 62 296 Q 50 296 50 285 L 50 95 Z" />
+                  </clipPath>
+                </defs>
+
+                <!-- Tubería de entrada superior izquierda -->
+                <path d="M 18 42 L 78 42 L 78 66" fill="none" stroke="#64748b" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M 18 42 L 78 42 L 78 66" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+                <!-- Brida de entrada -->
+                <rect x="70" y="61" width="16" height="6" rx="2" fill="#475569" />
+
+                <!-- Tapa superior roscada del tinaco -->
+                <rect x="92" y="34" width="76" height="14" rx="5" fill="#334155" stroke="#475569" stroke-width="1.5" />
+                <line x1="104" y1="34" x2="104" y2="48" stroke="#475569" stroke-width="2" />
+                <line x1="130" y1="34" x2="130" y2="48" stroke="#475569" stroke-width="2" />
+                <line x1="156" y1="34" x2="156" y2="48" stroke="#475569" stroke-width="2" />
+
+                <!-- Sensor Ultrasónico HC-SR04 montado en el centro interior de la tapa -->
+                <rect x="115" y="48" width="30" height="8" rx="2" fill="#0ea5e9" />
+                <circle cx="122" cy="57" r="3" fill="#38bdf8" />
+                <circle cx="138" cy="57" r="3" fill="#38bdf8" />
+                <!-- Ondas ultrasónicas sutiles -->
+                <path d="M 120 63 Q 130 68 140 63" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="2 2" opacity="0.7" />
+                <path d="M 116 69 Q 130 75 144 69" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="2 2" opacity="0.45" />
+
+                <!-- Cuello superior del tinaco -->
+                <path d="M 85 48 L 175 48 L 195 68 L 65 68 Z" fill="#cbd5e1" fill-opacity="0.18" stroke="#64748b" stroke-width="2" />
+
+                <!-- Fondo interior del tanque -->
+                <path d="M 65 68 L 195 68 L 210 95 L 210 285 Q 210 296 198 296 L 62 296 Q 50 296 50 285 L 50 95 Z"
+                      fill="#94a3b8" fill-opacity="0.12" />
+
+                <!-- CONTENIDO DE AGUA RECORTADO AL INTERIOR DEL TINACO -->
+                <g clip-path="url(#tankInteriorClip)">
+                  <!-- Grupo que se desplaza verticalmente de y=228 (0%) a y=0 (100%) -->
+                  <g id="water-level-group" class="water-level-transition" style="transform: translateY(73px);">
+                    <!-- Ola trasera -->
+                    <g class="animate-wave-back">
+                      <path
+                        d="M 0 68 Q 40 58 80 68 T 160 68 T 240 68 T 320 68 T 400 68 T 480 68 L 480 310 L 0 310 Z"
+                        fill="url(#waterGradBack)"
+                      />
+                    </g>
+                    <!-- Ola delantera -->
+                    <g class="animate-wave-front">
+                      <path
+                        d="M 0 70 Q 40 80 80 70 T 160 70 T 240 70 T 320 70 T 400 70 T 480 70 L 480 310 L 0 310 Z"
+                        fill="url(#waterGradFront)"
+                      />
+                    </g>
+                  </g>
+
+                  <!-- Chorro de agua cayendo cuando la bomba está ENCENDIDA -->
+                  <line
+                    id="inlet-water-stream"
+                    x1="78" y1="68" x2="78" y2="294"
+                    stroke="#38bdf8"
+                    stroke-width="4.5"
+                    stroke-linecap="round"
+                    class="animate-water-flow hidden"
+                  />
+                </g>
+
+                <!-- Sombreado volumétrico y contorno exterior del tinaco -->
+                <path d="M 65 68 L 195 68 L 210 95 L 210 285 Q 210 296 198 296 L 62 296 Q 50 296 50 285 L 50 95 Z"
+                      fill="url(#tankShellGrad)" stroke="#64748b" stroke-width="2.5" />
+
+                <!-- Cinturones / Refuerzos horizontales típicos de tinaco -->
+                <rect x="47" y="132" width="166" height="7" rx="3.5" fill="none" stroke="#64748b" stroke-width="1.8" opacity="0.85" />
+                <rect x="47" y="192" width="166" height="7" rx="3.5" fill="none" stroke="#64748b" stroke-width="1.8" opacity="0.85" />
+                <rect x="47" y="250" width="166" height="7" rx="3.5" fill="none" stroke="#64748b" stroke-width="1.8" opacity="0.85" />
+
+                <!-- Escala graduada lateral derecha -->
+                <g font-size="9" font-family="Inter, sans-serif" font-weight="600" fill="#94a3b8">
+                  <line x1="214" y1="70" x2="222" y2="70" stroke="#94a3b8" stroke-width="1.5" />
+                  <text x="225" y="73">100%</text>
+
+                  <line x1="214" y1="126" x2="220" y2="126" stroke="#94a3b8" stroke-width="1.2" />
+                  <text x="225" y="129">75%</text>
+
+                  <line x1="214" y1="182" x2="222" y2="182" stroke="#94a3b8" stroke-width="1.5" />
+                  <text x="225" y="185">50%</text>
+
+                  <line x1="214" y1="238" x2="220" y2="238" stroke="#94a3b8" stroke-width="1.2" />
+                  <text x="225" y="241">25%</text>
+
+                  <line x1="214" y1="294" x2="222" y2="294" stroke="#94a3b8" stroke-width="1.5" />
+                  <text x="225" y="297">0%</text>
+                </g>
+
+                <!-- Tubería de salida inferior derecha hacia la casa -->
+                <rect x="208" y="274" width="8" height="14" rx="2" fill="#475569" />
+                <path d="M 216 281 L 244 281 L 244 304" fill="none" stroke="#64748b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+                <circle cx="231" cy="281" r="5" fill="#0ea5e9" stroke="#f8fafc" stroke-width="1.5" />
+
+                <!-- Base de soporte del tinaco -->
+                <rect x="42" y="296" width="176" height="10" rx="4" fill="#334155" />
+              </svg>
+            </div>
+          </div>
+
+          <!-- TARJETAS DE TELEMETRÍA JUNTO AL TINACO -->
+          <div class="sm:col-span-6 grid grid-cols-1 gap-3.5">
+            <!-- Tarjeta 1: Porcentaje Principal -->
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Nivel Actual
+                </span>
+                <div class="flex items-baseline gap-1 mt-0.5">
+                  <span id="telemetry-percent" class="text-4xl sm:text-5xl font-extrabold tracking-tight text-blue-600 dark:text-blue-400">
+                    68%
+                  </span>
+                </div>
+              </div>
+              <div id="percent-icon-box" class="w-12 h-12 rounded-2xl bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Tarjeta 2: Litros Estimados -->
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Volumen Estimado
+                </span>
+                <p id="telemetry-liters" class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                  748 / 1,100 L
+                </p>
+              </div>
+              <div class="w-10 h-10 rounded-xl bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M6 2h12l2 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8l2-6z"></path>
+                  <line x1="4" y1="8" x2="20" y2="8"></line>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Tarjeta 3: Distancia Sensor Ultrasónico -->
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Distancia Sensor (HC-SR04)
+                </span>
+                <p id="telemetry-distance" class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                  13.0 cm
+                </p>
+              </div>
+              <div class="w-10 h-10 rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-400 flex items-center justify-center">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 6H3"></path>
+                  <path d="M21 18H3"></path>
+                  <path d="M12 6v12"></path>
+                  <polyline points="9 9 12 6 15 9"></polyline>
+                  <polyline points="9 15 12 18 15 15"></polyline>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Tarjeta 4: Estado del Nodo ESP32 y Estado de la Bomba -->
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Nodo ESP32:</span>
+                <span id="telemetry-esp-status" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                  Simulación Activa
+                </span>
+              </div>
+              <div class="border-t border-slate-200 dark:border-slate-800 pt-2 flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Bomba de Agua:</span>
+                <span id="telemetry-pump-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span id="telemetry-pump-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+                  <span id="telemetry-pump-text">APAGADA</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================================================================= -->
+      <!-- 4. PANEL DE CONTROL DE BOMBA Y SEGURIDAD (5 COLS)                 -->
+      <!-- ================================================================= -->
+      <div class="lg:col-span-5 bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                Control de Bomba y Seguridad
+              </h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">
+                Gestión automática por histéresis o accionamiento manual
+              </p>
+            </div>
+            <span id="control-mode-tag" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              AUTO
+            </span>
+          </div>
+
+          <!-- Insignia de Bloqueo de Seguridad por Desbordamiento (100%) -->
+          <div id="safety-lock-banner" class="hidden mb-4 p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 flex items-start gap-3">
+            <div class="p-1.5 rounded-xl bg-emerald-500 text-white shrink-0 mt-0.5">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+            </div>
+            <div>
+              <p class="text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+                Bloqueo por Desbordamiento (100%)
+              </p>
+              <p class="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">
+                El tinaco alcanzó su capacidad máxima. La bomba se detuvo automáticamente por seguridad.
+              </p>
+            </div>
+          </div>
+
+          <!-- Selector Segmented Control: Modo Automático vs Modo Manual -->
+          <div class="grid grid-cols-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 mb-5">
+            <button
+              id="btn-mode-auto"
+              type="button"
+              class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm transition"
+            >
+              Modo Automático
+            </button>
+            <button
+              id="btn-mode-manual"
+              type="button"
+              class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition"
+            >
+              Modo Manual
+            </button>
+          </div>
+
+          <!-- VISTA A: MODO AUTOMÁTICO -->
+          <div id="panel-auto" class="space-y-4">
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200 dark:border-slate-800 space-y-4">
+              <!-- Slider Umbral Mínimo -->
+              <div>
+                <div class="flex items-center justify-between text-xs font-semibold mb-1.5">
+                  <span class="text-slate-600 dark:text-slate-300">Umbral Mínimo (Encender bomba)</span>
+                  <span id="label-min-threshold" class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold">
+                    25%
+                  </span>
+                </div>
+                <input
+                  id="slider-min"
+                  type="range"
+                  min="5"
+                  max="90"
+                  value="25"
+                  class="w-full bg-slate-200 dark:bg-slate-800 rounded-lg"
+                />
+              </div>
+
+              <!-- Slider Umbral Máximo -->
+              <div>
+                <div class="flex items-center justify-between text-xs font-semibold mb-1.5">
+                  <span class="text-slate-600 dark:text-slate-300">Umbral Máximo (Apagar bomba)</span>
+                  <span id="label-max-threshold" class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold">
+                    95%
+                  </span>
+                </div>
+                <input
+                  id="slider-max"
+                  type="range"
+                  min="15"
+                  max="100"
+                  value="95"
+                  class="w-full bg-slate-200 dark:bg-slate-800 rounded-lg"
+                />
+              </div>
+
+              <!-- Barra visual de banda de histéresis -->
+              <div>
+                <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>0%</span>
+                  <span>Banda de operación automática</span>
+                  <span>100%</span>
+                </div>
+                <div class="w-full h-2.5 bg-slate-200 dark:bg-slate-800 rounded-full relative overflow-hidden">
+                  <div
+                    id="hysteresis-bar"
+                    class="absolute top-0 bottom-0 bg-gradient-to-r from-amber-500 via-blue-500 to-emerald-500 rounded-full transition-all duration-200"
+                    style="left: 25%; width: 70%;"
+                  ></div>
+                </div>
+              </div>
+
+              <!-- Mensaje inline de validación de umbrales -->
+              <p id="threshold-error-msg" class="hidden text-xs font-semibold text-red-500">
+                El umbral mínimo debe ser menor que el umbral máximo.
+              </p>
+            </div>
+
+            <button
+              id="btn-save-thresholds"
+              type="button"
+              class="w-full py-3 px-4 rounded-2xl text-sm font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-600/20 flex items-center justify-center gap-2 transition active:scale-[0.98]"
+            >
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                <polyline points="7 3 7 8 15 8"></polyline>
+              </svg>
+              <span>Guardar y Enviar Umbrales</span>
+            </button>
+          </div>
+
+          <!-- VISTA B: MODO MANUAL -->
+          <div id="panel-manual" class="hidden space-y-4">
+            <div class="p-5 rounded-2xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200 dark:border-slate-800 text-center space-y-4">
+              <p class="text-xs text-slate-500 dark:text-slate-400">
+                Control directo sobre el relevador de la bomba en la ESP32 (<code class="font-mono text-blue-500">MANUAL_ON</code> / <code class="font-mono text-blue-500">MANUAL_OFF</code>).
+              </p>
+
+              <!-- Botón / Interruptor Grande de Bomba -->
+              <button
+                id="btn-manual-pump"
+                type="button"
+                class="w-full py-4 px-5 rounded-2xl text-base font-extrabold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-3 transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-emerald-600"
+              >
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                  <line x1="12" y1="2" x2="12" y2="12"></line>
+                </svg>
+                <span id="btn-manual-pump-label">Encender Bomba</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Controles Rápidos de Prueba (Visibles cuando el Simulador ESP32 está activo) -->
+        <div id="simulator-quick-actions" class="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+              Pruebas Rápidas del Simulador
+            </span>
+            <span class="text-[11px] text-slate-400">Sin hardware</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              id="btn-sim-low"
+              type="button"
+              class="py-2 px-3 rounded-xl text-xs font-semibold bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/20 transition"
+            >
+              Simular Nivel Bajo (15%)
+            </button>
+            <button
+              id="btn-sim-high"
+              type="button"
+              class="py-2 px-3 rounded-xl text-xs font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 transition"
+            >
+              Simular Llenado (98%)
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FILA INFERIOR: GRÁFICA EN TIEMPO REAL + BITÁCORA DE EVENTOS EN VIVO -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- ================================================================= -->
+      <!-- 5. GRÁFICA EN TIEMPO REAL (Chart.js - 7 COLS)                     -->
+      <!-- ================================================================= -->
+      <div class="lg:col-span-7 bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              Histórico de Nivel en Tiempo Real
+            </h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              Últimas 25 lecturas de porcentaje (%) recibidas
+            </p>
+          </div>
+          <span class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+            Ventana: 25 muestras
+          </span>
+        </div>
+
+        <div class="relative w-full h-64 sm:h-72">
+          <canvas id="levelChart"></canvas>
+        </div>
+      </div>
+
+      <!-- ================================================================= -->
+      <!-- 6. BITÁCORA DE EVENTOS EN VIVO (5 COLS)                           -->
+      <!-- ================================================================= -->
+      <div class="lg:col-span-5 bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col">
+        <div class="flex items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              Bitácora de Eventos en Vivo
+            </h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              Registro cronológico de alertas, bomba y MQTT
+            </p>
+          </div>
+          <button
+            id="btn-clear-logs"
+            type="button"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition"
+          >
+            Limpiar
+          </button>
+        </div>
+
+        <div
+          id="event-log-list"
+          class="flex-1 max-h-72 overflow-y-auto custom-scrollbar space-y-2.5 pr-1"
+        >
+          <!-- Los eventos se insertan dinámicamente aquí -->
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- LÓGICA DE APLICACIÓN, MQTT SOBRE WEBSOCKETS, CHART.JS Y SIMULADOR     -->
+  <!-- ===================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      // -----------------------------------------------------------------------
+      // ESTADO GLOBAL DE LA APLICACIÓN
+      // -----------------------------------------------------------------------
+      const state = {
+        level: 68,                  // Porcentaje actual (0 - 100)
+        distance: 13.0,             // Distancia ultrasónica en cm (5.0 lleno, 30.0 vacío)
+        capacity: 1100,             // Capacidad del tinaco en litros
+        espStatus: 'Simulación Activa',
+        pumpOn: false,              // Estado actual de la bomba
+        mode: 'AUTO',               // 'AUTO' o 'MANUAL'
+        minThreshold: 25,           // Umbral mínimo encendido (%)
+        maxThreshold: 95,           // Umbral máximo apagado (%)
+        safetyLock: false,          // Bloqueo por desbordamiento al 100%
+        lowAlertActive: false,      // Evita repetir alerta de nivel bajo continuamente
+        simulatorActive: true,      // Simulador local ESP32 activo al iniciar
+        mqttClient: null,           // Instancia de MQTT.js
+        mqttConnected: false,       // Estado real de conexión al broker
+        broker: 'broker.emqx.io',
+        port: '8084',
+        rootTopic: 'sharis/tinaco',
+        chart: null,                // Instancia de Chart.js
+        simIntervalId: null
+      };
+
+      // -----------------------------------------------------------------------
+      // REFERENCIAS AL DOM
+      // -----------------------------------------------------------------------
+      const dom = {
+        html: document.documentElement,
+        toastContainer: document.getElementById('toast-container'),
+        // Header & Red
+        connectionBadge: document.getElementById('connection-badge'),
+        connectionDot: document.getElementById('connection-dot'),
+        connectionText: document.getElementById('connection-text'),
+        btnSimulator: document.getElementById('btn-simulator'),
+        btnSimulatorLabel: document.getElementById('btn-simulator-label'),
+        btnToggleNetwork: document.getElementById('btn-toggle-network'),
+        networkChevron: document.getElementById('network-chevron'),
+        networkPanel: document.getElementById('network-panel'),
+        mqttConfigForm: document.getElementById('mqtt-config-form'),
+        inputBroker: document.getElementById('input-broker'),
+        inputPort: document.getElementById('input-port'),
+        inputTopic: document.getElementById('input-topic'),
+        inputCapacity: document.getElementById('input-capacity'),
+        previewTopics: document.getElementById('preview-topics'),
+        // Tinaco SVG y Telemetría
+        tankHeroCard: document.getElementById('tank-hero-card'),
+        waterLevelGroup: document.getElementById('water-level-group'),
+        waterStopBack1: document.getElementById('water-stop-back-1'),
+        waterStopBack2: document.getElementById('water-stop-back-2'),
+        waterStopFront1: document.getElementById('water-stop-front-1'),
+        waterStopFront2: document.getElementById('water-stop-front-2'),
+        inletWaterStream: document.getElementById('inlet-water-stream'),
+        levelStatusPill: document.getElementById('level-status-pill'),
+        levelStatusDot: document.getElementById('level-status-dot'),
+        levelStatusLabel: document.getElementById('level-status-label'),
+        telemetryPercent: document.getElementById('telemetry-percent'),
+        percentIconBox: document.getElementById('percent-icon-box'),
+        telemetryLiters: document.getElementById('telemetry-liters'),
+        telemetryDistance: document.getElementById('telemetry-distance'),
+        telemetryEspStatus: document.getElementById('telemetry-esp-status'),
+        telemetryPumpBadge: document.getElementById('telemetry-pump-badge'),
+        telemetryPumpDot: document.getElementById('telemetry-pump-dot'),
+        telemetryPumpText: document.getElementById('telemetry-pump-text'),
+        // Control de Bomba y Seguridad
+        controlModeTag: document.getElementById('control-mode-tag'),
+        safetyLockBanner: document.getElementById('safety-lock-banner'),
+        btnModeAuto: document.getElementById('btn-mode-auto'),
+        btnModeManual: document.getElementById('btn-mode-manual'),
+        panelAuto: document.getElementById('panel-auto'),
+        panelManual: document.getElementById('panel-manual'),
+        sliderMin: document.getElementById('slider-min'),
+        sliderMax: document.getElementById('slider-max'),
+        labelMinThreshold: document.getElementById('label-min-threshold'),
+        labelMaxThreshold: document.getElementById('label-max-threshold'),
+        hysteresisBar: document.getElementById('hysteresis-bar'),
+        thresholdErrorMsg: document.getElementById('threshold-error-msg'),
+        btnSaveThresholds: document.getElementById('btn-save-thresholds'),
+        btnManualPump: document.getElementById('btn-manual-pump'),
+        btnManualPumpLabel: document.getElementById('btn-manual-pump-label'),
+        simulatorQuickActions: document.getElementById('simulator-quick-actions'),
+        btnSimLow: document.getElementById('btn-sim-low'),
+        btnSimHigh: document.getElementById('btn-sim-high'),
+        // Bitácora
+        eventLogList: document.getElementById('event-log-list'),
+        btnClearLogs: document.getElementById('btn-clear-logs')
+      };
+
+      // -----------------------------------------------------------------------
+      // UTILIDADES: HORA ACTUAL Y NOTIFICACIONES TOAST
+      // -----------------------------------------------------------------------
+      function getCurrentTimeStr() {
+        const now = new Date();
+        return now.toLocaleTimeString('es-MX', {
+          hour12: false,
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit'
+        });
+      }
+
+      function showToast(message, type = 'info') {
+        const colors = {
+          info: 'bg-slate-900 dark:bg-slate-800 text-white border-slate-700',
+          success: 'bg-emerald-600 text-white border-emerald-500',
+          warning: 'bg-amber-600 text-white border-amber-500',
+          danger: 'bg-red-600 text-white border-red-500'
+        };
+
+        const toast = document.createElement('div');
+        toast.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-xl text-xs font-semibold flex items-center justify-between gap-3 transition-all duration-300 opacity-0 translate-y-2 ${colors[type] || colors.info}`;
+        toast.innerHTML = `<span>${message}</span>`;
+
+        dom.toastContainer.appendChild(toast);
+        requestAnimationFrame(() => {
+          toast.classList.remove('opacity-0', 'translate-y-2');
+        });
+
+        setTimeout(() => {
+          toast.classList.add('opacity-0', 'translate-y-2');
+          setTimeout(() => toast.remove(), 300);
+        }, 3400);
+      }
+
+      // -----------------------------------------------------------------------
+      // BITÁCORA DE EVENTOS EN VIVO
+      // -----------------------------------------------------------------------
+      function addLog(category, message) {
+        const badgeStyles = {
+          Bomba: 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/25',
+          Alerta: 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/25',
+          MQTT: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/25',
+          Sistema: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/25'
+        };
+
+        const item = document.createElement('div');
+        item.className = 'p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2.5 text-xs';
+
+        item.innerHTML = `
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold border ${badgeStyles[category] || badgeStyles.Sistema}">
+                ${category}
+              </span>
+              <span class="font-mono text-[11px] text-slate-400">${getCurrentTimeStr()}</span>
+            </div>
+            <p class="text-slate-700 dark:text-slate-200 font-medium leading-snug">${message}</p>
+          </div>
+        `;
+
+        // Eliminar mensaje vacío si existe
+        const emptyPlaceholder = dom.eventLogList.querySelector('[data-empty-log]');
+        if (emptyPlaceholder) emptyPlaceholder.remove();
+
+        dom.eventLogList.prepend(item);
+
+        // Mantener máximo 60 eventos en DOM
+        while (dom.eventLogList.children.length > 60) {
+          dom.eventLogList.removeChild(dom.eventLogList.lastChild);
+        }
+      }
+
+      dom.btnClearLogs.addEventListener('click', () => {
+        dom.eventLogList.innerHTML = `
+          <div data-empty-log class="text-center py-10 text-xs text-slate-400">
+            No hay eventos recientes en la bitácora.
+          </div>
+        `;
+      });
+
+      // -----------------------------------------------------------------------
+      // GRÁFICA EN TIEMPO REAL (CHART.JS)
+      // -----------------------------------------------------------------------
+      function initChart() {
+        const ctx = document.getElementById('levelChart').getContext('2d');
+        const isDark = dom.html.classList.contains('dark');
+
+        const gradient = ctx.createLinearGradient(0, 0, 0, 280);
+        gradient.addColorStop(0, 'rgba(59, 130, 246, 0.35)');
+        gradient.addColorStop(1, 'rgba(59, 130, 246, 0.0)');
+
+        state.chart = new Chart(ctx, {
+          type: 'line',
+          data: {
+            labels: [getCurrentTimeStr()],
+            datasets: [
+              {
+                label: 'Nivel del Tinaco (%)',
+                data: [state.level],
+                borderColor: '#3b82f6',
+                backgroundColor: gradient,
+                borderWidth: 2.8,
+                pointRadius: 3.5,
+                pointHoverRadius: 5.5,
+                pointBackgroundColor: '#3b82f6',
+                fill: true,
+                tension: 0.38
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {
+              mode: 'index',
+              intersect: false
+            },
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                backgroundColor: isDark ? '#0f172a' : '#1e293b',
+                titleColor: '#f8fafc',
+                bodyColor: '#93c5fd',
+                padding: 10,
+                cornerRadius: 10,
+                displayColors: false,
+                callbacks: {
+                  label: (context) => `Nivel: ${context.parsed.y}%`
+                }
+              }
+            },
+            scales: {
+              x: {
+                grid: {
+                  color: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.2)'
+                },
+                ticks: {
+                  color: isDark ? '#94a3b8' : '#64748b',
+                  font: { size: 11, family: 'Inter' },
+                  maxRotation: 0,
+                  autoSkip: true,
+                  maxTicksLimit: 7
+                }
+              },
+              y: {
+                min: 0,
+                max: 100,
+                grid: {
+                  color: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.2)'
+                },
+                ticks: {
+                  color: isDark ? '#94a3b8' : '#64748b',
+                  font: { size: 11, family: 'Inter' },
+                  callback: (val) => `${val}%`
+                }
+              }
+            }
+          }
+        });
+      }
+
+      function pushChartReading(levelVal) {
+        if (!state.chart) return;
+        const labels = state.chart.data.labels;
+        const data = state.chart.data.datasets[0].data;
+
+        labels.push(getCurrentTimeStr());
+        data.push(Math.round(levelVal * 10) / 10);
+
+        if (labels.length > 25) {
+          labels.shift();
+          data.shift();
+        }
+        state.chart.update('none');
+      }
+
+      function updateChartTheme() {
+        if (!state.chart) return;
+        const isDark = dom.html.classList.contains('dark');
+        const gridColor = isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.2)';
+        const tickColor = isDark ? '#94a3b8' : '#64748b';
+
+        state.chart.options.scales.x.grid.color = gridColor;
+        state.chart.options.scales.y.grid.color = gridColor;
+        state.chart.options.scales.x.ticks.color = tickColor;
+        state.chart.options.scales.y.ticks.color = tickColor;
+        state.chart.options.plugins.tooltip.backgroundColor = isDark ? '#0f172a' : '#1e293b';
+        state.chart.update();
+      }
+
+      // -----------------------------------------------------------------------
+      // ACTUALIZACIÓN VISUAL DEL TINACO, TELEMETRÍA Y SEGURIDAD
+      // -----------------------------------------------------------------------
+      function updateTankUI() {
+        const clampedLevel = Math.max(0, Math.min(100, Math.round(state.level)));
+        state.level = clampedLevel;
+
+        // 1. Posición vertical del agua en SVG (0% -> translateY(226px), 100% -> translateY(0px))
+        const translateY = 226 - (clampedLevel / 100) * 226;
+        dom.waterLevelGroup.style.transform = `translateY(${translateY.toFixed(1)}px)`;
+
+        // 2. Colores dinámicos según nivel (<20% Rojo, 20-99% Azul, 100% Verde)
+        let colorScheme = 'blue';
+        if (clampedLevel < 20) {
+          colorScheme = 'red';
+        } else if (clampedLevel === 100) {
+          colorScheme = 'green';
+        }
+
+        if (colorScheme === 'red') {
+          dom.waterStopBack1.setAttribute('stop-color', '#f87171');
+          dom.waterStopBack2.setAttribute('stop-color', '#b91c1c');
+          dom.waterStopFront1.setAttribute('stop-color', '#ef4444');
+          dom.waterStopFront2.setAttribute('stop-color', '#991b1b');
+
+          dom.levelStatusPill.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30';
+          dom.levelStatusDot.className = 'w-2 h-2 rounded-full bg-red-500 animate-ping';
+          dom.levelStatusLabel.textContent = 'Nivel Crítico (< 20%)';
+
+          dom.telemetryPercent.className = 'text-4xl sm:text-5xl font-extrabold tracking-tight text-red-600 dark:text-red-400';
+          dom.percentIconBox.className = 'w-12 h-12 rounded-2xl bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center';
+        } else if (colorScheme === 'green') {
+          dom.waterStopBack1.setAttribute('stop-color', '#34d399');
+          dom.waterStopBack2.setAttribute('stop-color', '#047857');
+          dom.waterStopFront1.setAttribute('stop-color', '#10b981');
+          dom.waterStopFront2.setAttribute('stop-color', '#065f46');
+
+          dom.levelStatusPill.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30';
+          dom.levelStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          dom.levelStatusLabel.textContent = 'Tanque Lleno (100%)';
+
+          dom.telemetryPercent.className = 'text-4xl sm:text-5xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400';
+          dom.percentIconBox.className = 'w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center';
+        } else {
+          dom.waterStopBack1.setAttribute('stop-color', '#60a5fa');
+          dom.waterStopBack2.setAttribute('stop-color', '#1d4ed8');
+          dom.waterStopFront1.setAttribute('stop-color', '#3b82f6');
+          dom.waterStopFront2.setAttribute('stop-color', '#1e40af');
+
+          dom.levelStatusPill.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/25';
+          dom.levelStatusDot.className = 'w-2 h-2 rounded-full bg-blue-500';
+          dom.levelStatusLabel.textContent = 'Nivel Normal';
+
+          dom.telemetryPercent.className = 'text-4xl sm:text-5xl font-extrabold tracking-tight text-blue-600 dark:text-blue-400';
+          dom.percentIconBox.className = 'w-12 h-12 rounded-2xl bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center';
+        }
+
+        // 3. Textos de telemetría
+        const estimatedLiters = Math.round((clampedLevel / 100) * state.capacity);
+        dom.telemetryPercent.textContent = `${clampedLevel}%`;
+        dom.telemetryLiters.textContent = `${estimatedLiters.toLocaleString('es-MX')} / ${state.capacity.toLocaleString('es-MX')} L`;
+        dom.telemetryDistance.textContent = `${Number(state.distance).toFixed(1)} cm`;
+        dom.telemetryEspStatus.textContent = state.espStatus;
+
+        // 4. Estado visual de la bomba y chorro en SVG
+        if (state.pumpOn) {
+          dom.inletWaterStream.classList.remove('hidden');
+          dom.telemetryPumpBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30';
+          dom.telemetryPumpDot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-ping';
+          dom.telemetryPumpText.textContent = 'ENCENDIDA';
+
+          dom.btnManualPump.className = 'w-full py-4 px-5 rounded-2xl text-base font-extrabold text-white bg-red-600 hover:bg-red-500 shadow-lg shadow-red-600/25 flex items-center justify-center gap-3 transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed';
+          dom.btnManualPumpLabel.textContent = 'Apagar Bomba';
+        } else {
+          dom.inletWaterStream.classList.add('hidden');
+          dom.telemetryPumpBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300';
+          dom.telemetryPumpDot.className = 'w-2 h-2 rounded-full bg-slate-400';
+          dom.telemetryPumpText.textContent = 'APAGADA';
+
+          dom.btnManualPump.className = 'w-full py-4 px-5 rounded-2xl text-base font-extrabold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-3 transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed';
+          dom.btnManualPumpLabel.textContent = 'Encender Bomba';
+        }
+
+        // 5. Bloqueo de seguridad al 100%
+        if (state.safetyLock) {
+          dom.safetyLockBanner.classList.remove('hidden');
+          dom.btnManualPump.disabled = true;
+        } else {
+          dom.safetyLockBanner.classList.add('hidden');
+          dom.btnManualPump.disabled = false;
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // EVALUACIÓN DE REGLAS DE SEGURIDAD Y ALERTAS
+      // -----------------------------------------------------------------------
+      function evaluateSafetyAndAlerts() {
+        // Alerta de nivel bajo (< 20%)
+        if (state.level < 20 && !state.lowAlertActive) {
+          state.lowAlertActive = true;
+          addLog('Alerta', `Alerta: Nivel bajo (${state.level}% < 20%)`);
+          showToast(`Alerta: Nivel crítico de agua (${state.level}%)`, 'danger');
+        } else if (state.level >= 20 && state.lowAlertActive) {
+          state.lowAlertActive = false;
+        }
+
+        // Bloqueo por desbordamiento al 100%
+        if (state.level >= 100) {
+          if (state.pumpOn || !state.safetyLock) {
+            state.pumpOn = false;
+            state.safetyLock = true;
+            publishPumpCommand('MANUAL_OFF');
+            addLog('Alerta', 'Bloqueo de seguridad al 100%: Bomba apagada automáticamente');
+            showToast('Bloqueo de seguridad al 100%: Bomba detenida', 'success');
+          }
+        } else if (state.level < 100 && state.safetyLock) {
+          state.safetyLock = false;
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // PROTOCOLO MQTT SOBRE WEBSOCKETS (MQTT.JS)
+      // -----------------------------------------------------------------------
+      function updateConnectionBadge() {
+        if (state.mqttConnected) {
+          dom.connectionBadge.className = 'inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30';
+          dom.connectionDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse';
+          dom.connectionText.textContent = 'Conectado (MQTT)';
+        } else if (state.simulatorActive) {
+          dom.connectionBadge.className = 'inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30';
+          dom.connectionDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse';
+          dom.connectionText.textContent = 'Modo Simulador';
+        } else {
+          dom.connectionBadge.className = 'inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30';
+          dom.connectionDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
+          dom.connectionText.textContent = 'Desconectado';
+        }
+      }
+
+      function connectMQTT() {
+        // Desactivar simulador si el usuario conecta al broker real
+        if (state.simulatorActive) {
+          setSimulatorState(false, true);
+        }
+
+        if (state.mqttClient) {
+          try {
+            state.mqttClient.end(true);
+          } catch (err) {
+            console.warn('Error cerrando cliente MQTT previo:', err);
+          }
+          state.mqttClient = null;
+        }
+
+        const broker = dom.inputBroker.value.trim() || 'broker.emqx.io';
+        const port = dom.inputPort.value;
+        const rootTopic = dom.inputTopic.value.trim().replace(/\/+$/, '') || 'sharis/tinaco';
+        const capacityVal = parseInt(dom.inputCapacity.value, 10);
+
+        state.broker = broker;
+        state.port = port;
+        state.rootTopic = rootTopic;
+        if (!isNaN(capacityVal) && capacityVal >= 100) {
+          state.capacity = capacityVal;
+        }
+
+        const protocol = port === '8084' ? 'wss' : 'ws';
+        const url = `${protocol}://${broker}:${port}/mqtt`;
+        const clientId = `aquamonitor_web_${Math.random().toString(16).slice(2, 10)}`;
+
+        dom.connectionBadge.className = 'inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30';
+        dom.connectionText.textContent = 'Conectando...';
+        state.espStatus = 'Esperando ESP32...';
+        updateTankUI();
+
+        addLog('MQTT', `Conectando a ${url} (tópico: ${rootTopic})...`);
+
+        if (typeof window.mqtt === 'undefined') {
+          addLog('Alerta', 'No se pudo cargar la librería MQTT.js. Verifica tu conexión a internet.');
+          showToast('Error: Librería MQTT.js no disponible', 'danger');
+          state.mqttConnected = false;
+          updateConnectionBadge();
+          return;
+        }
+
+        try {
+          const client = window.mqtt.connect(url, {
+            clientId,
+            clean: true,
+            connectTimeout: 8000,
+            reconnectPeriod: 4000
+          });
+
+          state.mqttClient = client;
+
+          client.on('connect', () => {
+            state.mqttConnected = true;
+            state.espStatus = 'En línea (MQTT)';
+            updateConnectionBadge();
+            updateTankUI();
+
+            const topics = [
+              `${state.rootTopic}/nivel`,
+              `${state.rootTopic}/distancia`,
+              `${state.rootTopic}/estado`
+            ];
+
+            client.subscribe(topics, (err) => {
+              if (!err) {
+                addLog('MQTT', `Conectado y suscrito a ${state.rootTopic}/{nivel,distancia,estado}`);
+                showToast('Conectado al broker MQTT correctamente', 'success');
+              } else {
+                addLog('Alerta', `Error al suscribirse: ${err.message}`);
+              }
+            });
+          });
+
+          client.on('message', (topic, payload) => {
+            const msg = payload.toString().trim();
+
+            if (topic === `${state.rootTopic}/nivel`) {
+              const parsedLevel = parseFloat(msg);
+              if (!isNaN(parsedLevel)) {
+                state.level = Math.max(0, Math.min(100, parsedLevel));
+                evaluateSafetyAndAlerts();
+                updateTankUI();
+                pushChartReading(state.level);
+              }
+            } else if (topic === `${state.rootTopic}/distancia`) {
+              const parsedDist = parseFloat(msg);
+              if (!isNaN(parsedDist)) {
+                state.distance = parsedDist;
+                updateTankUI();
+              }
+            } else if (topic === `${state.rootTopic}/estado`) {
+              state.espStatus = msg || 'ONLINE';
+              updateTankUI();
+              addLog('MQTT', `Estado ESP32 actualizado: ${state.espStatus}`);
+            }
+          });
+
+          client.on('error', (err) => {
+            state.mqttConnected = false;
+            updateConnectionBadge();
+            addLog('Alerta', `Error de conexión MQTT: ${err.message || 'Fallo de red'}`);
+          });
+
+          client.on('close', () => {
+            if (state.mqttConnected) {
+              state.mqttConnected = false;
+              state.espStatus = 'Desconectado';
+              updateConnectionBadge();
+              updateTankUI();
+              addLog('MQTT', 'Conexión con el broker MQTT cerrada.');
+            }
+          });
+        } catch (error) {
+          state.mqttConnected = false;
+          updateConnectionBadge();
+          addLog('Alerta', `Excepción MQTT: ${error.message}`);
+        }
+      }
+
+      function publishPumpCommand(payloadStr) {
+        const commandTopic = `${state.rootTopic}/bomba`;
+        if (state.mqttClient && state.mqttConnected) {
+          state.mqttClient.publish(commandTopic, payloadStr, { qos: 0, retain: false });
+          addLog('MQTT', `Publicado en ${commandTopic}: ${payloadStr}`);
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // CONTROL DE BOMBA: MODO AUTOMÁTICO Y MODO MANUAL
+      // -----------------------------------------------------------------------
+      function setControlMode(newMode) {
+        state.mode = newMode;
+
+        if (newMode === 'AUTO') {
+          dom.btnModeAuto.className = 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm transition';
+          dom.btnModeManual.className = 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition';
+          dom.panelAuto.classList.remove('hidden');
+          dom.panelManual.classList.add('hidden');
+          dom.controlModeTag.textContent = 'AUTO';
+          dom.controlModeTag.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400';
+
+          publishPumpCommand('AUTO');
+          addLog('Sistema', 'Modo de operación cambiado a Automático');
+        } else {
+          dom.btnModeManual.className = 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm transition';
+          dom.btnModeAuto.className = 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition';
+          dom.panelManual.classList.remove('hidden');
+          dom.panelAuto.classList.add('hidden');
+          dom.controlModeTag.textContent = 'MANUAL';
+          dom.controlModeTag.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400';
+
+          publishPumpCommand(state.pumpOn ? 'MANUAL_ON' : 'MANUAL_OFF');
+          addLog('Sistema', 'Modo de operación cambiado a Manual');
+        }
+      }
+
+      function syncThresholdSliders() {
+        const minVal = parseInt(dom.sliderMin.value, 10);
+        const maxVal = parseInt(dom.sliderMax.value, 10);
+
+        dom.labelMinThreshold.textContent = `${minVal}%`;
+        dom.labelMaxThreshold.textContent = `${maxVal}%`;
+
+        if (minVal >= maxVal) {
+          dom.thresholdErrorMsg.classList.remove('hidden');
+          dom.btnSaveThresholds.disabled = true;
+          dom.btnSaveThresholds.classList.add('opacity-50', 'cursor-not-allowed');
+          dom.hysteresisBar.style.left = `${minVal}%`;
+          dom.hysteresisBar.style.width = '0%';
+        } else {
+          dom.thresholdErrorMsg.classList.add('hidden');
+          dom.btnSaveThresholds.disabled = false;
+          dom.btnSaveThresholds.classList.remove('opacity-50', 'cursor-not-allowed');
+          dom.hysteresisBar.style.left = `${minVal}%`;
+          dom.hysteresisBar.style.width = `${maxVal - minVal}%`;
+        }
+      }
+
+      dom.sliderMin.addEventListener('input', syncThresholdSliders);
+      dom.sliderMax.addEventListener('input', syncThresholdSliders);
+
+      dom.btnSaveThresholds.addEventListener('click', () => {
+        const minVal = parseInt(dom.sliderMin.value, 10);
+        const maxVal = parseInt(dom.sliderMax.value, 10);
+
+        if (minVal >= maxVal) return;
+
+        state.minThreshold = minVal;
+        state.maxThreshold = maxVal;
+
+        const payload = JSON.stringify({
+          modo: 'AUTO',
+          min: state.minThreshold,
+          max: state.maxThreshold
+        });
+
+        publishPumpCommand(payload);
+        addLog('Sistema', `Umbrales guardados: Encender <= ${minVal}%, Apagar >= ${maxVal}%`);
+        showToast(`Umbrales actualizados (${minVal}% - ${maxVal}%)`, 'success');
+      });
+
+      dom.btnManualPump.addEventListener('click', () => {
+        if (state.safetyLock || state.level >= 100) {
+          showToast('Bloqueo activo: El tinaco ya está al 100%', 'warning');
+          return;
+        }
+
+        state.pumpOn = !state.pumpOn;
+        const cmd = state.pumpOn ? 'MANUAL_ON' : 'MANUAL_OFF';
+        publishPumpCommand(cmd);
+        addLog('Bomba', state.pumpOn ? 'Bomba encendida manualmente' : 'Bomba apagada manualmente');
+        updateTankUI();
+      });
+
+      dom.btnModeAuto.addEventListener('click', () => setControlMode('AUTO'));
+      dom.btnModeManual.addEventListener('click', () => setControlMode('MANUAL'));
+
+      // -----------------------------------------------------------------------
+      // SIMULADOR LOCAL REALISTA DE ESP32 Y TINACO
+      // -----------------------------------------------------------------------
+      function levelToDistanceCm(lvl) {
+        // 0% -> 30.0 cm (vacío), 100% -> 5.0 cm (lleno)
+        const baseDist = 30.0 - (lvl / 100) * 25.0;
+        const jitter = (Math.random() - 0.5) * 0.2;
+        return Math.max(5.0, Math.min(30.0, baseDist + jitter));
+      }
+
+      function runSimulatorStep() {
+        if (!state.simulatorActive) return;
+
+        // Dinámica de llenado o consumo
+        if (state.pumpOn) {
+          // La bomba llena más rápido que el consumo doméstico
+          state.level = Math.min(100, state.level + 2.5);
+        } else {
+          // Consumo gradual de agua en el hogar
+          state.level = Math.max(0, state.level - 0.8);
+        }
+
+        const roundedLevel = Math.round(state.level);
+        state.level = roundedLevel;
+        state.distance = levelToDistanceCm(roundedLevel);
+
+        // Lógica de control automático en el firmware simulado
+        if (state.mode === 'AUTO') {
+          if (roundedLevel <= state.minThreshold && !state.pumpOn && !state.safetyLock) {
+            state.pumpOn = true;
+            addLog('Bomba', `Bomba encendida automáticamente (nivel <= ${state.minThreshold}%)`);
+          } else if (roundedLevel >= state.maxThreshold && state.pumpOn) {
+            state.pumpOn = false;
+            addLog('Bomba', `Bomba apagada automáticamente (nivel >= ${state.maxThreshold}%)`);
+          }
+        }
+
+        evaluateSafetyAndAlerts();
+        updateTankUI();
+        pushChartReading(state.level);
+      }
+
+      function setSimulatorState(active, silent = false) {
+        state.simulatorActive = active;
+
+        if (active) {
+          // Si había MQTT activo, desconectar para evitar conflictos de datos
+          if (state.mqttClient) {
+            try { state.mqttClient.end(true); } catch (e) {}
+            state.mqttClient = null;
+            state.mqttConnected = false;
+          }
+
+          state.espStatus = 'Simulación Activa';
+          dom.btnSimulator.className = 'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm shadow-indigo-600/25 transition active:scale-[0.98]';
+          dom.btnSimulatorLabel.textContent = 'Simulador ESP32: ON';
+          dom.simulatorQuickActions.classList.remove('hidden');
+
+          if (state.simIntervalId) clearInterval(state.simIntervalId);
+          state.simIntervalId = setInterval(runSimulatorStep, 1600);
+
+          if (!silent) {
+            addLog('Sistema', 'Simulador local ESP32 activado');
+            showToast('Simulador ESP32 activado', 'info');
+          }
+        } else {
+          if (state.simIntervalId) {
+            clearInterval(state.simIntervalId);
+            state.simIntervalId = null;
+          }
+          state.espStatus = state.mqttConnected ? 'En línea (MQTT)' : 'Desconectado';
+          dom.btnSimulator.className = 'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition active:scale-[0.98]';
+          dom.btnSimulatorLabel.textContent = 'Simulador ESP32: OFF';
+          dom.simulatorQuickActions.classList.add('hidden');
+
+          if (!silent) {
+            addLog('Sistema', 'Simulador local ESP32 desactivado');
+            showToast('Simulador ESP32 detenido', 'info');
+          }
+        }
+
+        updateConnectionBadge();
+        updateTankUI();
+      }
+
+      dom.btnSimulator.addEventListener('click', () => {
+        setSimulatorState(!state.simulatorActive);
+      });
+
+      // Botones auxiliares de prueba rápida del simulador
+      dom.btnSimLow.addEventListener('click', () => {
+        if (!state.simulatorActive) return;
+        state.level = 15;
+        state.distance = levelToDistanceCm(15);
+        evaluateSafetyAndAlerts();
+        if (state.mode === 'AUTO' && state.level <= state.minThreshold && !state.pumpOn) {
+          state.pumpOn = true;
+          addLog('Bomba', `Bomba encendida automáticamente (nivel <= ${state.minThreshold}%)`);
+        }
+        updateTankUI();
+        pushChartReading(state.level);
+      });
+
+      dom.btnSimHigh.addEventListener('click', () => {
+        if (!state.simulatorActive) return;
+        state.level = 98;
+        state.distance = levelToDistanceCm(98);
+        state.pumpOn = true;
+        evaluateSafetyAndAlerts();
+        updateTankUI();
+        pushChartReading(state.level);
+      });
+
+      // -----------------------------------------------------------------------
+      // CONTROLES DE INTERFAZ: TEMA OSCURO/CLARO Y PANEL DE RED MQTT
+      // -----------------------------------------------------------------------
+      function toggleDarkMode() {
+        dom.html.classList.toggle('dark');
+        updateChartTheme();
+      }
+
+      document.getElementById('theme-toggle-desktop').addEventListener('click', toggleDarkMode);
+      document.getElementById('theme-toggle-mobile').addEventListener('click', toggleDarkMode);
+
+      dom.btnToggleNetwork.addEventListener('click', () => {
+        const isHidden = dom.networkPanel.classList.contains('hidden');
+        dom.networkPanel.classList.toggle('hidden');
+        dom.networkChevron.style.transform = isHidden ? 'rotate(180deg)' : 'rotate(0deg)';
+      });
+
+      dom.inputTopic.addEventListener('input', () => {
+        const clean = dom.inputTopic.value.trim().replace(/\/+$/, '') || 'sharis/tinaco';
+        dom.previewTopics.textContent = `${clean}/{nivel,distancia,estado,bomba}`;
+      });
+
+      dom.inputCapacity.addEventListener('change', () => {
+        const val = parseInt(dom.inputCapacity.value, 10);
+        if (!isNaN(val) && val >= 100) {
+          state.capacity = val;
+          updateTankUI();
+        }
+      });
+
+      dom.mqttConfigForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        connectMQTT();
+      });
+
+      // -----------------------------------------------------------------------
+      // INICIALIZACIÓN AL CARGAR LA PÁGINA
+      // -----------------------------------------------------------------------
+      window.addEventListener('DOMContentLoaded', () => {
+        initChart();
+        syncThresholdSliders();
+        updateTankUI();
+        addLog('Sistema', 'Dashboard AquaMonitor IoT iniciado correctamente.');
+        setSimulatorState(true, true);
+      });
+    })();
+  </script>
+</body>
+</html>

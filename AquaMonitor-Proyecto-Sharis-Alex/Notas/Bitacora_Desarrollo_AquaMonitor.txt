@@ -1,0 +1,71 @@
+================================================================================
+BITÁCORA TÉCNICA DE DESARROLLO Y REGISTRO DE AVANCES
+Proyecto: AquaMonitor ESP32 — Sistema Embebido de Control de Nivel de Agua
+Integrantes:  
+-Montiel Valdivia Fernanda Sharis
+-Pucheta Gómez Francisco Alexander
+Materia: Embedded Systems (2026)
+================================================================================
+
+[ETAPA 1] DEFINICIÓN DEL PROBLEMA Y SELECCIÓN DE ARQUITECTURA
+- Necesidad identificada: Evitar desbordamientos de agua y operación manual en
+  tinacos mediante automatización local con supervisión remota vía web.
+- Decisión de diseño: Utilizar ESP32-WROOM-32 por su conectividad Wi-Fi nativa,
+  suficientes pines GPIO y capacidad de ejecutar lógica de histéresis de forma
+  autónoma incluso si se cierra la interfaz web.
+- Selección de broker: Uso de broker.emqx.io (puerto 1883 TCP para ESP32 y
+  puerto 8084 WSS para navegador) para lograr comunicación en tiempo real sin
+  requerir infraestructura de servidor adicional.
+
+[ETAPA 2] DISEÑO ELECTRÓNICO Y PROTECCIÓN DE ENTRADAS/SALIDAS
+- Problema detectado #1 (Sobrevoltaje en pin Echo): El sensor ultrasónico entrega
+  pulsos de 5 V en Echo, mientras que los GPIO de la ESP32 trabajan a 3.3 V.
+- Solución aplicada: Implementación de un divisor de voltaje en protoboard con
+  resistencia serie de 1 kΩ (café-negro-rojo) y resistencia a tierra de 2.2 kΩ
+  (rojo-rojo-rojo), obteniendo 3.44 V seguros en el Pin 30 (GPIO 18).
+- Problema detectado #2 (Ruido inductivo y corriente de la microbomba): Un pin
+  GPIO no puede alimentar directamente una bomba de 5 V.
+- Solución aplicada: Aislamiento mediante módulo de relevadores Steren ARD-345
+  conectado al Pin 11 (GPIO 27 -> IN1) y alimentación independiente de 5 V DC
+  para la microbomba a través de los bornes COM y NO del canal K1.
+
+[ETAPA 3] VALIDACIÓN DE FIRMWARE Y SIMULACIÓN INICIAL
+- Se desarrolló inicialmente una versión con bandera #define MODO_SIMULACION true
+  para validar la publicación cada 2 segundos hacia sharis/tinaco/nivel,
+  sharis/tinaco/distancia y sharis/tinaco/estado, así como la suscripción a
+  sharis/tinaco/bomba desde Tinaco.html.
+- Transición a hardware real: Se cambió MODO_SIMULACION a false y se ajustó la
+  distancia de tanque vacío a 20.0 cm y lleno a 3.5 cm.
+
+[ETAPA 4] DEPURACIÓN DE ERRORES DE COMPILACIÓN, RED Y HARDWARE
+- Incidente #1 (Error de compilación por archivos duplicados): Al mantener
+  AquaMonitor_ESP32.ino y AquaMonitor_ESP32_1.ino en la misma carpeta, Arduino
+  IDE arrojó "redefinition of const char* WIFI_SSID".
+  -> Resolución: Se eliminó el archivo de respaldo duplicado dejando un único
+     sketch principal dentro de la carpeta del proyecto.
+- Incidente #2 (Lógica invertida en relevador Steren ARD-345): El módulo activa
+  K1 con señal LOW, pero el código inicial enviaba HIGH al encender.
+  -> Resolución: Se invirtió la salida en aplicarEstadoBomba() usando
+     digitalWrite(PIN_BOMBA, bombaEncendida ? LOW : HIGH).
+- Incidente #3 (Error Wi-Fi "sta is connecting, cannot set config"): En los
+  reintentos de conexión a la red INFINITUM2A2E de 2.4 GHz, la llamada repetida
+  a WiFi.begin() chocaba con la conexión en curso.
+  -> Resolución: Se incorporó WiFi.disconnect(true) y un retardo de 200 ms antes
+     de cada nuevo intento de enlace.
+- Incidente #4 (Bloqueo por estado ERROR_SENSOR_HC_SR04): Ante una lectura
+  aislada sin eco (duracion == 0), el sistema permanecía bloqueado aunque las
+  siguientes mediciones fueran válidas.
+  -> Resolución: Se agregó recuperación automática en actualizarMedicion() para
+     restablecer el estado normal en cuanto se recibe un eco válido.
+
+[ETAPA 5] PRUEBAS EN SECO E HIDRÁULICAS FINALES
+- Prueba en seco: Con el cargador de 5 V desconectado, se verificó en el
+  Monitor Serie (115200 baud) y en Tinaco.html que al alejar la mano a ~20 cm
+  (<= 25%) se activa K1 (clic + LED rojo) y al acercarla a ~4 cm (>= 95%) se
+  apaga automáticamente.
+- Prueba de seguridad manual: Se comprobó que al forzar MANUAL_ON y llevar el
+  nivel al 100%, el firmware corta la bomba (SEGURIDAD_LLENO_100%).
+- Prueba con agua: Con la microbomba sumergida en el recipiente inferior y el
+  sensor montado sobre el recipiente superior, se completó el ciclo de llenado
+  automático sin desbordamientos.
+================================================================================
