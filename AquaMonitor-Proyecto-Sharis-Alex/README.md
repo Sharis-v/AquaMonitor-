@@ -1,7 +1,7 @@
 # AquaMonitor ESP32 — Sistema Embebido de Monitoreo y Llenado Automatizado de Tinaco
 
 **Autores:** Fernanda Sharis Montiel Valdivia
-Pucheta Gomez Francisco Alexander
+--Pucheta Gomez Francisco Alexander
 **Unidad de Aprendizaje:** Embedded Systems (2026) — ESCOM / IPN  
 
 ---
